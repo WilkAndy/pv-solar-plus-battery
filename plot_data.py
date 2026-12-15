@@ -1,69 +1,46 @@
-"""Plot daily SEMS+ PV power profiles with seasonal colours."""
-
+"""Plot daily PV power profiles and daily PV energy by calendar date."""
 import argparse
 from pathlib import Path
+import calendar
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.colors import Normalize
 from matplotlib.cm import ScalarMappable
+from matplotlib.colors import Normalize
+from matplotlib.collections import LineCollection
+
+TIMES = [f"{h:02d}:{m:02d}" for h in range(24) for m in range(0, 60, 5)]
+CMAP = plt.get_cmap("coolwarm")
 
 
 def seasonal_position(date):
-    """Return 0 at the June solstice and 1 at the December solstice.
-
-    Uses a smooth annual cycle, so the same calendar day has the same
-    colour in every year. Solstice dates are approximate (21 June/December).
-    """
+    """Blue near 21 June; red near 21 December (approximate solstices)."""
     day = date.day_of_year
     year_length = 366 if date.is_leap_year else 365
-    december_21 = pd.Timestamp(
-        year=date.year, month=12, day=21
-    ).day_of_year
-
+    december_21 = pd.Timestamp(year=date.year, month=12, day=21).day_of_year
     return (1 + np.cos(2 * np.pi * (day - december_21) / year_length)) / 2
 
 
-def plot_pv(csv_file, output=Path("pv_power.png"), show=False, running_mean=6):
-    if running_mean < 1:
-        raise ValueError("--running_mean must be a positive integer")
+def read_pv(csv_file):
     df = pd.read_csv(csv_file, parse_dates=["Date"])
     pv = df.loc[df["Indicator"] == "PV Power(kW)"].sort_values("Date")
     if pv.empty:
         raise ValueError("No PV Power(kW) rows found")
-
-    times = [f"{hour:02d}:{minute:02d}" for hour in range(24) for minute in range(0, 60, 5)]
-    missing = set(times) - set(pv.columns)
+    missing = set(TIMES) - set(pv.columns)
     if missing:
         raise ValueError(f"Missing time columns: {sorted(missing)}")
+    return pv
 
-    hours = np.arange(len(times)) / 12
-    fig, ax = plt.subplots()
-    cmap = plt.get_cmap("coolwarm")
-    alpha = 0.75 if len(pv) <= 20 else 0.12
-    linewidth = 1.2 if len(pv) <= 20 else 0.6
 
-    for _, row in pv.iterrows():
-        values = pd.to_numeric(row[times], errors="coerce").to_numpy(dtype=float)
-        values = pd.Series(values).rolling(window=running_mean, min_periods=1, center=True).mean().to_numpy()
-        colour = cmap(seasonal_position(row["Date"]))
-        ax.plot(hours, values, color=colour, alpha=alpha, linewidth=linewidth,
-                label=row["Date"].strftime("%Y-%m-%d"))
+def add_colourbar(fig, ax):
+    cb = fig.colorbar(ScalarMappable(norm=Normalize(0, 1), cmap=CMAP), ax=ax, pad=0.02)
+    cb.set_ticks([0, 0.5, 1], labels=["21 Jun", "Equinox", "21 Dec"])
 
-    ax.set(xlabel="Time of day", ylabel="PV power (kW)",
-           title="Daily PV power profiles", xlim=(4, 20), ylim=(0, 8.55))
-    ax.set_xticks(np.arange(4, 21, 2))
-    ax.set_xticklabels([f"{h:02d}:00" for h in range(4, 21, 2)])
-    ax.grid(True, alpha=0.25)
 
-    colourbar = fig.colorbar(ScalarMappable(norm=Normalize(0, 1), cmap=cmap),
-                             ax=ax, pad=0.02)
-    colourbar.set_ticks([0, 0.5, 1])
-    colourbar.set_ticklabels(["21 Jun", "Equinox", "21 Dec"])
-    fig.tight_layout()
-
+def finish(fig, output, show):
     output.parent.mkdir(parents=True, exist_ok=True)
+    fig.tight_layout()
     fig.savefig(output, dpi=160)
     print(f"Saved plot to {output}")
     if show:
@@ -71,22 +48,85 @@ def plot_pv(csv_file, output=Path("pv_power.png"), show=False, running_mean=6):
     plt.close(fig)
 
 
+def plot_pv(pv, output, show=False, running_mean=6):
+    hours = np.arange(len(TIMES)) / 12
+    fig, ax = plt.subplots()
+    alpha = 0.75 if len(pv) <= 20 else 0.12
+    width = 1.2 if len(pv) <= 20 else 0.6
+    for _, row in pv.iterrows():
+        values = pd.to_numeric(row[TIMES], errors="coerce").to_numpy(dtype=float)
+        values = pd.Series(values).rolling(running_mean, min_periods=1, center=True).mean()
+        ax.plot(hours, values, color=CMAP(seasonal_position(row["Date"])),
+                alpha=alpha, linewidth=width)
+    ax.set(xlabel="Time of day", ylabel="PV power (kW)",
+           title="Daily PV power profiles", xlim=(4, 20), ylim=(0, 8.55))
+    ax.set_xticks(np.arange(4, 21, 2), [f"{h:02d}:00" for h in range(4, 21, 2)])
+    ax.grid(True, alpha=0.25)
+    add_colourbar(fig, ax)
+    finish(fig, output, show)
+
+
+def plot_daily_energy(pv, output, show=False):
+    """Plot kWh per day, aligned by month/day, with one series per year."""
+    dates = pv["Date"]
+    values = pv[TIMES].apply(pd.to_numeric, errors="coerce")
+    # A missing reading means daily energy is unknown, not zero.
+    energy = values.sum(axis=1, min_count=len(TIMES)) / 12.0
+    daily = pd.DataFrame({"Date": dates, "Energy": energy})
+    if daily["Date"].duplicated().any():
+        raise ValueError("Duplicate PV dates: resolve duplicate daily reports before plotting energy")
+
+    fig, ax = plt.subplots()
+    for year, group in daily.groupby(daily["Date"].dt.year):
+        group = group.sort_values("Date")
+        # A leap-year February 29 maps naturally between February 28 and March 1.
+        x = np.array([(d - pd.Timestamp(d.year, 1, 1)).days + 1
+                      + (0 if calendar.isleap(d.year) or d.month <= 2 else 1)
+                      for d in group["Date"]], dtype=float)
+        y = group["Energy"].to_numpy(dtype=float)
+        colours = np.array([seasonal_position(d) for d in group["Date"]])
+        ax.scatter(x, y, c=colours, cmap=CMAP, vmin=0, vmax=1,
+                   s=12, zorder=3, label=str(year))
+        # Connect only consecutive dates; don't imply measurements in gaps.
+        for i in range(len(x) - 1):
+            if x[i + 1] - x[i] != 1 or not np.isfinite(y[i:i+2]).all():
+                continue
+            segment = np.array([[[x[i], y[i]], [x[i+1], y[i+1]]]])
+            lc = LineCollection(segment, cmap=CMAP, norm=Normalize(0, 1), linewidths=1.5)
+            lc.set_array(np.array([(colours[i] + colours[i+1]) / 2]))
+            ax.add_collection(lc)
+
+    month_starts = [pd.Timestamp(2024, m, 1).day_of_year for m in range(1, 13)]
+    ax.set_xticks(month_starts, [calendar.month_abbr[m] for m in range(1, 13)])
+    ax.set(xlim=(1, 366), xlabel="Calendar date", ylabel="Daily PV energy (kWh)",
+           title="Daily PV energy generation")
+    ax.autoscale(axis="y")
+    ax.set_ylim(bottom=0)
+    ax.grid(True, alpha=0.25)
+    ax.legend(title="Year")
+    add_colourbar(fig, ax)
+    finish(fig, output, show)
+
+
 def main():
     parser = argparse.ArgumentParser(
-        description="Plot daily PV power profiles coloured by season.",
+        description="Plot PV power profiles and daily PV energy.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("--input", type=Path, default=Path("data.csv"),
-                        help="Input CSV")
+    parser.add_argument("--input", type=Path, default=Path("data.csv"), help="Input CSV")
     parser.add_argument("--output", type=Path, default=Path("pv_power.png"),
-                        help="Output image filename")
-    parser.add_argument("--show", action="store_true", help="Display the plot as well as saving it")
+                        help="Output filename for the power plot")
+    parser.add_argument("--energy_output", type=Path, default=Path("pv_energy.png"),
+                        help="Output filename for the daily energy plot")
+    parser.add_argument("--show", action="store_true", help="Display plots as well as saving")
     parser.add_argument("--running_mean", type=int, default=6,
-                        help="Centred running-mean window in five-minute samples")
+                        help="Centred smoothing window in five-minute samples (power plot only)")
     args = parser.parse_args()
     if args.running_mean < 1:
         parser.error("--running_mean must be a positive integer")
-    plot_pv(args.input, args.output, args.show, args.running_mean)
+    pv = read_pv(args.input)
+    plot_pv(pv, args.output, args.show, args.running_mean)
+    plot_daily_energy(pv, args.energy_output, args.show)
 
 
 if __name__ == "__main__":
