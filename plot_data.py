@@ -119,7 +119,7 @@ def main():
     parser.add_argument("--energy_output", type=Path, default=Path("pv_energy.png"),
                         help="Output filename for the daily energy plot")
     parser.add_argument("--show", action="store_true", help="Display plots as well as saving")
-    parser.add_argument("--running_mean", type=int, default=6,
+    parser.add_argument("--running_mean", type=int, default=12,
                         help="Centred smoothing window in five-minute samples (power plot only)")
     args = parser.parse_args()
     if args.running_mean < 1:
