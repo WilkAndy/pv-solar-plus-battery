@@ -6,13 +6,17 @@
 - 18kWh battery.  2 modules of GoodWe 9kWh.
 - 10kW inverter.  GoodWe ESA
 
-## Daily PV power profiles
+## PV power profiles
 
 ![Daily power profiles](pv_power.png)
 
-## Daily energy generated
+## Energy generated
 
 ![Daily energy generated](pv_energy.png)
+
+## Battery state-of-charge profiles
+
+![Daily battery SOC profiles](battery_soc.png)
 
 
 
