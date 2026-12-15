@@ -2,7 +2,6 @@ import re
 import pandas as pd
 import numpy as np
 from pathlib import Path
-from datetime import datetime
 import warnings
 import argparse
 import os
@@ -10,11 +9,11 @@ import tempfile
 
 RAW_DIR = Path("raw_data")
 INDICATORS = [
-    "PV Power(kW)",
-    "Load Power(kW)",
     "Battery Power(kW)",
     "Battery SOC(%)",
     "Grid Power(kW)",
+    "Load Power(kW)",
+    "PV Power(kW)",
 ]
 TIMES = [f"{hour:02d}:{minute:02d}" for hour in range(24) for minute in range(0, 60, 5)]
 COLUMNS = ["Date", "Indicator", *TIMES, "Notes"]
@@ -205,6 +204,7 @@ def update_csv(new_data, input_file, output_file, mode):
         existing = existing.loc[~existing["Date"].isin(new_dates)]
 
     combined = pd.concat([existing, new_data], ignore_index=True)
+    combined = combined.sort_values(by=["Date", "Indicator"], ignore_index=True)
 
     # Write to a temporary file in the output directory, just in case writing doesn't work, so avoid partial writing due to write-failure, and hence losing data
     output_file.parent.mkdir(parents=True, exist_ok=True)
@@ -218,9 +218,9 @@ def update_csv(new_data, input_file, output_file, mode):
 
     try:
         combined.to_csv(temp_path, index=False)
-        os.replace(temp_path, output_file)
+        os.replace(temp_path, output_file)  # -> good, the writing worked!
     finally:
-        temp_path.unlink(missing_ok=True) # good, the writing worked!
+        temp_path.unlink(missing_ok=True)
 
     print(f"Saved {len(combined)} rows to {output_file}")
     
@@ -269,7 +269,7 @@ def main():
         df = check_times(df)
         df = check_indicators(df)
         if not df.empty:
-            if timestamp in processed_dates:
+            if args.mode == "overwrite" and timestamp in processed_dates:
                 raise ValueError(f"Multiple reports contain data for {timestamp:%Y-%m-%d}")
             processed_dates.add(timestamp)
             frames.append(df)
