@@ -54,7 +54,7 @@ def plot_pv(pv, output, show=False, running_mean=6):
     width = 1.2 if len(pv) <= 20 else 0.6
     for _, row in pv.iterrows():
         values = pd.to_numeric(row[TIMES], errors="coerce").to_numpy(dtype=float)
-        values = pd.Series(values).rolling(running_mean, min_periods=1, center=True).mean()
+        values = pd.Series(values).rolling(running_mean, min_periods=1, center=True).median()
         ax.plot(hours, values, color=CMAP(seasonal_position(row["Date"])),
                 alpha=alpha, linewidth=width)
     ax.set(xlabel="Time of day", ylabel="PV power (kW)",
@@ -103,8 +103,9 @@ def plot_daily_energy(pv, output, show=False):
                       for d in group["Date"]], dtype=float)
         y = group["Energy"].to_numpy(dtype=float)
         colours = np.array([seasonal_position(d) for d in group["Date"]])
-        ax.scatter(x, y, c=colours, cmap=CMAP, vmin=0, vmax=1,
-                   s=12, zorder=3, label=str(year))
+        if False:
+            ax.scatter(x, y, c=colours, cmap=CMAP, vmin=0, vmax=1,
+                       s=12, zorder=3, label=str(year))
         # Connect only consecutive dates; don't imply measurements in gaps.
         for i in range(len(x) - 1):
             if x[i + 1] - x[i] != 1 or not np.isfinite(y[i:i+2]).all():
@@ -115,13 +116,13 @@ def plot_daily_energy(pv, output, show=False):
             ax.add_collection(lc)
 
     month_starts = [pd.Timestamp(2024, m, 1).day_of_year for m in range(1, 13)]
-    ax.set_xticks(month_starts, [calendar.month_abbr[m] for m in range(1, 13)])
-    ax.set(xlim=(1, 366), xlabel="Calendar date", ylabel="PV generation (kWh)",
-           title="Daily PV energy generation")
+    ax.set_xticks(month_starts, [f"1 {calendar.month_abbr[m]}" for m in range(1, 13)])
+    plt.setp(ax.get_xticklabels(), rotation=45, ha="right", rotation_mode="anchor")
+    ax.set(xlim=(1, 366), ylabel="Energy generated (kWh)", title="Daily PV energy generation")
     ax.autoscale(axis="y")
-    ax.set_ylim(bottom=0)
+    ax.set_ylim([30,55])
     ax.grid(True, alpha=0.25)
-    ax.legend(title="Year")
+    #ax.legend(title="Year")
     add_colourbar(fig, ax)
     finish(fig, output, show)
 

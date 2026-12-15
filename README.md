@@ -8,6 +8,8 @@
 
 ## PV power profiles
 
+This uses a rolling median with window 1 hour to smooth fluctuations due to cloud cover.
+
 ![Daily power profiles](pv_power.png)
 
 ## Energy generated
